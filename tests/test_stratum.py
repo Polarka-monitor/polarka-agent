@@ -253,6 +253,13 @@ class OverTheLine(unittest.TestCase):
         self.assertEqual(stats["pool"]["stratum"], {"port": self.port, "connections": 1, "addresses": 1})
         self.assertEqual(stats["pool"]["hashrate_10m"], round(stratum.hashes(29) / 600))
 
+    def test_a_share_of_the_owners_own_address_is_not_paid_for(self):
+        self.pool.unpaid = {ALICE}
+        c = self.client()
+        submit, n, header = self.find(c, block=False)
+        self.assertEqual(c.call("mining.submit", submit), {"id": c.rid, "result": True, "error": None})
+        self.assertEqual((self.ledger()[-1]["address"], self.ledger()[-1]["value"]), (ALICE, 0))
+
     def test_what_is_not_a_share(self):
         c = self.client()
         submit, n, header = self.find(c, block=False)

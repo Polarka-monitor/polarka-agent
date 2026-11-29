@@ -167,6 +167,37 @@ class PoolRules(unittest.TestCase):
         self.assertFalse(self.pool.info()["paused"])
         self.refused("STALE", self.pool.share, work["job"], search(work))    # after a pause nothing old is taken
 
+    def test_the_owners_own_shares_are_not_paid_for_and_what_is_owed_to_the_owner_holds_back_no_work(self):
+        """29 Nov 2026: the owner's own miners had been paid for their shares from the reserve until it was gone, and the
+        pool, which owed only its owner, handed out no work to anybody."""
+        folder = tempfile.mkdtemp(prefix="polarka-pool-test-")
+        try:
+            def make(**k):
+                return pool.Pool(self.node, "regtest", PAY, folder, ratio=16, fee_percent=5, hasher=FakeHash(),
+                                 clock=lambda: self.now[0], **k)
+            before = make()
+            work = before.work(ALICE)
+            before.share(work["job"], search(work, want_block=False))      # paid for, as it was: 30.4 owed to ALICE
+            p = make(unpaid=[" " + ALICE.upper() + " ", ""])               # the same ledger, and ALICE is now the owner's
+            self.assertEqual((p.unpaid, p.owed_unpaid), ({ALICE}, 3_040_000_000))
+            work = p.work(ALICE)
+            self.assertEqual(work["share_value"], "0.00000000")
+            self.assertEqual(p.share(work["job"], search(work, want_block=False))["credited"], "0.00000000")
+            self.assertEqual((p.accounts[ALICE]["shares"], p.accounts[ALICE]["earned"]), (2, 3_040_000_000))
+            p.assets, p.most_owed = 0, 30 * pool.UNITS                      # an empty wallet, and less allowed than ALICE is owed
+            p.work(ALICE)
+            work = p.work(BOB)                                              # what is owed to the owner holds back nobody
+            self.assertEqual(work["share_value"], "30.40000000")
+            p.share(work["job"], search(work, want_block=False))
+            self.refused("FUNDS", p.work, BOB)                              # what is owed to others still does
+            self.refused("FUNDS", p.work, ALICE)
+            info = p.info()
+            self.assertEqual((info["owed"], info["owed_to_owner"]), ("60.80000000", "30.40000000"))
+            self.assertIn("not paid", info["owners_shares"])
+            self.assertIsNone(make().info()["owners_shares"])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def test_no_work_when_the_pool_owes_too_much_or_an_address_finds_no_blocks(self):
         self.assertAlmostEqual(pool.at_most(0, 7.0), 0.000912, places=5)
         self.assertAlmostEqual(pool.at_most(2, 3.0), 0.42319, places=4)
@@ -515,6 +546,22 @@ class Owed(unittest.TestCase):
     def make_paying(self, folder, wallet):
         from polarka_agent import payout
         return pool.Pool(FakeNode(), "regtest", PAY, folder, ratio=16, hasher=FakeHash(), payouts=payout.Payouts(wallet, folder, minimum=pool.UNITS))
+
+    def test_a_payout_to_the_owner_lowers_what_is_owed_to_the_owner(self):
+        from tests.test_payout import FakeWallet
+        folder = tempfile.mkdtemp(prefix="polarka-pool-test-")
+        try:
+            p = self.make_paying(folder, FakeWallet())
+            work = p.work(ALICE)
+            p.share(work["job"], search(work, want_block=False))          # owed from before ALICE was the owner's
+            p.unpaid = {ALICE}
+            with p.lock:
+                p.owed_unpaid = p._owed_to_owner(p.payouts.sums())
+            self.assertEqual(p.owed_unpaid, 3_040_000_000)
+            self.assertEqual(p.pay_round()["paid_now"], "30.40000000")   # what was owed from before is still paid
+            self.assertEqual(p.owed_unpaid, 0)                            # on the way: not owed any more
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_an_address_held_for_bad_luck_is_not_paid_until_a_person_lets_it_back(self):
         """The pool decides who is held (pay_round), the payouts only leave them out: the two together."""

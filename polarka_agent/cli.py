@@ -289,6 +289,8 @@ def run(argv=None, out=sys.stdout):
     c.add_argument("--minimum", default="1", help="NORTH owed from which an address is paid")
     c.add_argument("--miners", help="a file with the only addresses that get work, one a line (for a pool not open to others yet)")
     c.add_argument("--own-mining", help="a file with the addresses the pool's owner mines to elsewhere, one a line; they count for the cap")
+    c.add_argument("--owner-unpaid", help="a file with the owner's own addresses, one a line: their shares are not paid for (their "
+                                          "blocks only add to the reserve), and what is owed to them holds back no work")
     c.add_argument("--cap", type=int, default=32, help="percent of a day's blocks at which no work is handed out (and 8 more of an hour's); 0: no cap")
     c.add_argument("--trust-proxy", action="store_true", help="take the asker's address from X-Forwarded-For")
     c.add_argument("--listen", default="127.0.0.1:8690")
@@ -383,6 +385,12 @@ def run(argv=None, out=sys.stdout):
                     miners = [line.strip() for line in f if line.strip()]
                 for m in miners:
                     script_for_address(a.chain, m)
+            unpaid = []
+            if a.owner_unpaid:
+                with open(os.path.expanduser(a.owner_unpaid)) as f:
+                    unpaid = [line.strip() for line in f if line.strip()]
+                for m in unpaid:
+                    script_for_address(a.chain, m)
             surplus = None
             if a.surplus_to:
                 if not a.pay_every:
@@ -400,7 +408,7 @@ def run(argv=None, out=sys.stdout):
                 welcome = "Polarka pool: every share is paid (PPS), fee %d %%%s. Your account: %s/v1/account?address={address}" % (
                     a.fee, ", paid out from %s NORTH" % a.minimum if a.pay_every else "", a.public_url.rstrip("/"))
             return pool_serve(Pool(node, a.chain, pay_to, folder, a.ratio, a.fee, cap=cap, guard=Guard(), payouts=payouts, miners=miners,
-                                   most_owed=units(a.most_owed) if a.pay_every else None),
+                                   unpaid=unpaid, most_owed=units(a.most_owed) if a.pay_every else None),
                               a.listen, a.trust_proxy, a.pay_every, a.stratum, welcome)
         if a.cmd == "stamp-verify":
             from .stamps import verify

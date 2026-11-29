@@ -373,7 +373,7 @@ class Guard:
 
 class Pool:
     def __init__(self, node, chain, pay_to, folder, ratio=RATIO, fee_percent=5, hasher=None, clock=time.time,
-                 cap=None, guard=None, payouts=None, most_owed=None, miners=None):
+                 cap=None, guard=None, payouts=None, most_owed=None, miners=None, unpaid=()):
         if not 1 <= ratio <= 1 << 20 or not 0 <= fee_percent < 100:
             raise ValueError("ratio or fee out of range")
         self.node, self.chain, self.pay_to = node, chain, pay_to
@@ -388,6 +388,11 @@ class Pool:
         self.folder, self.most_owed = folder, most_owed
         # None: anybody may mine. A set of addresses: only these get work (a pool whose wallet may pay only some)
         self.miners = None if miners is None else {a.strip().lower() for a in miners if a.strip()}
+        # The owner's own addresses: their shares are worth nothing to them, so their blocks only add to the reserve, and
+        # what the pool still owes them holds back no work (29 Nov 2026: the owner's own miners had been paid from the
+        # reserve until it was gone, and a pool that owed only its owner handed out no work to anybody).
+        self.unpaid = {a.strip().lower() for a in unpaid if a.strip()}
+        self.owed_unpaid = 0
         hold_folder(folder)
         self.earned_total, self.paid_total, self.flying_total, self.assets, self.template_good_at = 0, 0, 0, None, None
         self.expected_total, self.found_total, self.last_payout = 0.0, 0, None
@@ -409,9 +414,22 @@ class Pool:
             cap.is_ours = self.taken.__contains__
         self.boot, self.counter = int.from_bytes(os.urandom(4), "little"), 0
         self._replay()
+        by_address = payouts.sums() if payouts is not None else {}
         if payouts is not None:     # what was paid is known from the ledger at once, not only after the first round
-            sums = payouts.sums().values()
+            sums = by_address.values()
             self.paid_total, self.flying_total = sum(p for p, _ in sums), sum(f for _, f in sums)
+        self.owed_unpaid = self._owed_to_owner(by_address)
+
+    def _owed_to_owner(self, by_address):
+        """What the pool still owes the owner's own addresses (see unpaid), from what the payouts paid and have on the
+        way to each address. Called with the lock held, or before the pool serves."""
+        owed = 0
+        for address in self.unpaid:
+            account = self.accounts.get(address)
+            if account is not None:
+                paid, flying = by_address.get(address, (0, 0))
+                owed += max(account["earned"] - paid - flying, 0)
+        return owed
 
     def _secret(self):
         path = os.path.join(self.folder, "pool.secret")
@@ -559,7 +577,8 @@ class Pool:
         """Called with the lock held. The pool pays for shares whether or not blocks come of them, so it stops
         handing out work when it owes more than it may or more than it has, and to an address whose shares
         should long have found a block and did not."""
-        owed = self.earned_total - self.paid_total - self.flying_total      # a round on the way has left the wallet already
+        # a round on the way has left the wallet already; what is owed to the owner does not count (see unpaid)
+        owed = self.earned_total - self.paid_total - self.flying_total - self.owed_unpaid
         if at_most(self.found_total, self.expected_total) < UNLUCKY_POOL:
             raise PoolError("LUCK", "the pool's shares should have found %.1f blocks and found %d; somebody keeps blocks back, "
                                     "and no work is handed out until a person has looked" % (self.expected_total, self.found_total), 503)
@@ -604,7 +623,8 @@ class Pool:
                 share = min(network * self.ratio, MOST)
                 self.share_target = share
                 fees = sum(int(t.get("fee", 0)) for t in template.get("transactions", []))
-                value = (template["coinbasevalue"] - fees) * network // share * (100 - self.fee) // 100
+                value = 0 if address in self.unpaid else (
+                    (template["coinbasevalue"] - fees) * network // share * (100 - self.fee) // 100)
                 job_id = os.urandom(8).hex()
                 job = {"address": address, "header": header, "template": template, "extranonce": extranonce, "network": network,
                        "share": share, "odds": share // network,
@@ -708,7 +728,8 @@ class Pool:
             self.last_payout = {"state": "stopped", "why": "%s: %s" % (type(e).__name__, str(e)[:200])}
             raise
         finally:
-            sums = self.payouts.sums().values()
+            by_address = self.payouts.sums()
+            sums = by_address.values()
             paid, flying = sum(p for p, _ in sums), sum(f for _, f in sums)
             try:
                 held = self.payouts.wallet.balance()
@@ -717,6 +738,7 @@ class Pool:
                 assets = self.assets        # no answer about the wallet: what was known stands
             with self.lock:
                 self.paid_total, self.flying_total, self.assets = paid, flying, assets
+                self.owed_unpaid = self._owed_to_owner(by_address)
 
     def tip(self):
         with self.lock:
@@ -788,12 +810,17 @@ class Pool:
             earned = sum(a["earned"] for a in self.accounts.values())
             # what it owes is what was earned and is neither paid nor on the way (it read "earned" before 20 Nov 2026)
             paid, flying = (self.paid_total, self.flying_total) if self.payouts is not None else (0, 0)
+            owed_owner = self.owed_unpaid
         return {"service": "polarka-pool", "network": self.chain, "pays_out": self.payouts is not None, "last_payout": self.last_payout,
                 "cap": None if self.cap is None else self.cap.shown(),
                 "pays": "for each share, the block reward without fees divided by share_ratio, less the fee",
                 "share_ratio": self.ratio, "fee_percent": self.fee, "coinbase_tag": TAG.decode(), "pays_blocks_to": self.pay_to,
                 "height": height, "paused": paused, "shares": shares, "earned": north(earned), "paid": north(paid),
                 "on_the_way": north(flying), "owed": north(earned - paid - flying), "blocks": len(self.blocks), "speed": speed,
+                "owners_shares": None if not self.unpaid else (
+                    "the owner's own miners are not paid for their shares: their blocks only add to the reserve, and what "
+                    "is still owed to them holds back no work"),
+                "owed_to_owner": north(owed_owner),
                 "how": ["GET /v1/work?address=YOURS", "look for a nonce whose hash is at or below share_target",
                         'POST /v1/share {"job", "nonce"}', "GET /v1/account?address=YOURS"],
                 "stratum": None if self.stratum is None else {

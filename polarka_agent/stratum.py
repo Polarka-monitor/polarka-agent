@@ -611,7 +611,8 @@ class Stratum:
             raise PoolError("LOW", "the hash of that share is above its target")
         share = max(target, job.network)
         entry = {"t": int(p.clock()), "address": address, "height": job.height, "job": "s%d" % job.number, "nonce": nonce,
-                 "value": job.reward * job.network // share * (100 - p.fee) // 100, "odds": share // job.network,
+                 "value": 0 if address in p.unpaid else job.reward * job.network // share * (100 - p.fee) // 100,
+                 "odds": share // job.network,
                  "work": hashes(k), "via": "stratum", "block": None, "accepted": None}
         if proof <= job.network:
             entry["block"] = dsha(header)[::-1].hex()
