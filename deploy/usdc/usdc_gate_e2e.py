@@ -21,6 +21,7 @@ from x402.mechanisms.evm.exact import register_exact_evm_client
 
 sys.path.insert(0, os.path.expanduser(os.environ.get("POLARKA_AGENT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))))
 from polarka_agent import postage, x402 as px  # noqa: E402
+from polarka_agent.httpguard import OneRequestWithBody  # noqa: E402
 
 from usdc_facilitator import read_key  # noqa: E402
 from usdc_selftest import BALANCE_ABI, check, results  # noqa: E402
@@ -29,7 +30,7 @@ TO = "0x522475540CA835D14E287a645d22c4B367703dac"
 STAMP = "/v1/stamp/" + "ab" * 32
 
 
-class Behind(BaseHTTPRequestHandler):
+class Behind(OneRequestWithBody, BaseHTTPRequestHandler):      # the stamps service behind the gate, as on the server
     def do_GET(self):
         body = json.dumps({"served": self.path, "payment_seen": "PAYMENT-SIGNATURE" in self.headers}).encode()
         self.send_response(200)

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Offline tests of the USDC facilitator's round-4 pieces that need no chain: which receipt pays us (G0, a use of the
 nonce tied to the Transfer right after it), how a broadcast is told (G1, G4), whose nonce comes next (G4), and the
-balance of a payer's payments in flight (G5). Run: python -m unittest usdc_offline_test (from this folder)."""
+balance of a payer's payments in flight (G5); and how its HTTP server ends a connection (review 8). Run: python -m
+unittest test_offline (from this folder)."""
 import os
+import socket
 import tempfile
+import threading
 import types
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from eth_account import Account
 from hexbytes import HexBytes
@@ -428,6 +432,97 @@ class InFlight(unittest.TestCase):
         n = "0x" + "77" * 32
         self.f.journal.put(self.payer.lower() + ":" + n, {"auth": auth(self.payer, n), "state": "paid", "at": 1, "decided": 2})
         self.assertIsNone(self.f.short_of(auth(self.payer, "0x" + "88" * 32)))
+
+
+class Http(unittest.TestCase):
+    """Review 8 for this server too (tests/test_http_guard.py of the package): a request that carries a body ends its
+    connection, so that what follows the body on the same connection is never read as a request."""
+
+    class Fac:
+        def __init__(self):
+            self.seen = []
+
+        def supported(self):
+            self.seen.append("supported")
+            return {"kinds": []}
+
+        def health(self):
+            self.seen.append("health")
+            return 200, {"ok": True}
+
+        def verify(self, body):
+            self.seen.append("verify")
+            return {"isValid": False, "invalidReason": "test", "payer": None}
+
+        def settle(self, body, arrived):
+            self.seen.append("settle")
+            return {"success": False, "errorReason": "test"}
+
+        def answer(self, ok, why, payer, sent=None):
+            return {"success": ok, "errorReason": why}
+
+    def setUp(self):
+        self.fac = self.Fac()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        self.srv.daemon_threads = True
+        self.port = self.srv.server_address[1]
+        self.srv.RequestHandlerClass = uf.make_handler(self.fac, self.port)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.host = "Host: 127.0.0.1:%d\r\n" % self.port
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def exchange(self, data):
+        got = b""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(data)
+            while True:
+                part = s.recv(65536)
+                if not part:
+                    return got
+                got += part
+
+    def test_the_handler_has_the_guard(self):
+        self.assertTrue(issubclass(self.srv.RequestHandlerClass, uf.OneRequestWithBody))
+
+    def test_what_follows_a_body_is_never_read_as_a_request(self):
+        body = b'{"x": 1}'
+        first = ("POST /verify HTTP/1.1\r\n" + self.host + "Content-Length: %d\r\n\r\n" % len(body)).encode() + body
+        second = ("GET /health HTTP/1.1\r\n" + self.host + "\r\n").encode()
+        got = self.exchange(first + second)
+        self.assertEqual(got.count(b"HTTP/1.0 "), 1)
+        self.assertEqual(got.count(b"Connection: close"), 1)
+        self.assertEqual(self.fac.seen, ["verify"])
+
+    def test_two_lengths_end_the_connection(self):
+        body = b'{"x": 1}'
+        req = ("POST /verify HTTP/1.1\r\n" + self.host + "Content-Length: %d\r\nContent-Length: 0\r\n\r\n" % len(body)).encode() + body
+        got = self.exchange(req + ("GET /health HTTP/1.1\r\n" + self.host + "\r\n").encode())
+        self.assertEqual(got.count(b"HTTP/1.0 "), 1)
+        self.assertEqual(got.count(b"Connection: close"), 1)
+        self.assertNotIn("health", self.fac.seen)
+
+    def test_a_chunked_body_is_refused_with_nothing_done_and_ends_the_connection(self):
+        req = ("POST /settle HTTP/1.1\r\n" + self.host + "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n").encode()
+        got = self.exchange(req)
+        self.assertIn(b"length_required", got)
+        self.assertEqual(got.count(b"Connection: close"), 1)
+        self.assertEqual(self.fac.seen, [])
+
+    def test_a_request_without_a_body_is_answered_as_before(self):
+        got = self.exchange(("GET /health HTTP/1.1\r\n" + self.host + "\r\n").encode())
+        self.assertTrue(got.startswith(b"HTTP/1.0 200 "))
+        self.assertNotIn(b"Connection:", got)
+        self.assertIn(b"Server: usdc-facilitator", got)
+        self.assertNotIn(b"Python/", got)
+        self.assertEqual(self.fac.seen, ["health"])
+
+    def test_another_host_is_still_refused(self):
+        got = self.exchange(b"GET /health HTTP/1.1\r\nHost: example.com\r\n\r\n")
+        self.assertTrue(got.startswith(b"HTTP/1.0 421 "))
+        self.assertEqual(self.fac.seen, [])
 
 
 if __name__ == "__main__":

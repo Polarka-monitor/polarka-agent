@@ -1017,10 +1017,45 @@ class Facilitator:
         return 200, h
 
 
+class OneRequestWithBody:
+    """The same as polarka_agent/httpguard.py, written out here because the facilitator runs as one file in an
+    environment of its own, without polarka_agent: a request that carries a body, says it does with
+    Transfer-Encoding, or names its length more than once ends its connection, so that bytes left unread are never
+    taken for a next request (review 8). This server answers in HTTP/1.0 and so ends every connection after one
+    answer already; the rule holds should that ever change. It also takes the Python version out of the Server
+    header."""
+
+    sys_version = ""
+
+    def parse_request(self):
+        self._body_closes = False
+        self._connection_said = False
+        if not super().parse_request():
+            return False
+        lengths = [v.strip() for v in (self.headers.get_all("Content-Length") or [])]
+        if self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1 or (lengths and lengths[0] not in ("", "0")):
+            self.close_connection = True
+            self._body_closes = True
+        return True
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "connection":
+            self._connection_said = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if getattr(self, "_body_closes", False):
+            self._body_closes = False
+            if not getattr(self, "_connection_said", False):       # a handler that said it already: once is enough
+                self.send_header("Connection", "close")
+        self._connection_said = False
+        super().end_headers()
+
+
 def make_handler(fac, port):
     hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(OneRequestWithBody, BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "usdc-facilitator", "", 10
 
         def log_message(self, fmt, *args):
