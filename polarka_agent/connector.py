@@ -20,7 +20,9 @@ The tools:
 
 The node is asked getrawtransaction and getblockheader only (north_stamp_verify): a node user that may call nothing
 else is enough. --dir keeps the count of free stamps of the day, the SHA-256s already taken (asking again for one
-costs nothing) and counts of use in usage.json, which name no caller.
+costs nothing) and counts of use in usage.json, which name no caller. With no session, a tool call does not carry the
+name a client gave at initialize: calls are counted also by the program its User-Agent names, under the same short
+list of names (CLIENTS); the header itself is kept nowhere.
 """
 import datetime
 import hashlib
@@ -354,7 +356,7 @@ class Connector:
                 del days[day]
             self.dirty = True
 
-    def _count(self, what, name=None):
+    def _count(self, what, name=None, agent=None):
         with self.lock:
             today = self._today()
             self._roll(today)
@@ -368,6 +370,13 @@ class Connector:
                 clients[name] = clients.get(name, 0) + 1
             elif what == "call":
                 day["calls"][name] = day["calls"].get(name, 0) + 1
+                if agent is not None:
+                    # by the program that sent the call, as its User-Agent names it on the list of CLIENTS
+                    by = day.setdefault("calls_by_client", {})
+                    if agent not in by and len(by) >= MOST_CLIENTS:
+                        agent = "other"
+                    tools = by.setdefault(agent, {})
+                    tools[name] = tools.get(name, 0) + 1
             else:
                 day[what] += 1
             self.dirty = True
@@ -514,8 +523,9 @@ class Connector:
 
     # -- the protocol
 
-    def answer(self, message, where):
-        """The answer to one JSON-RPC message, or None for a notification or a response."""
+    def answer(self, message, where, agent=None):
+        """The answer to one JSON-RPC message, or None for a notification or a response. agent: the name on the list of
+        CLIENTS under which a tool call is counted (by the User-Agent of the request), or None."""
         if type(message) is not dict or message.get("jsonrpc") != "2.0":
             return rpc_error(None, -32600, "not a JSON-RPC 2.0 message")
         if "method" not in message:
@@ -553,7 +563,7 @@ class Connector:
             name, given = params.get("name"), params.get("arguments") if params.get("arguments") is not None else {}
             if type(name) is not str or name not in {t["name"] for t in TOOLS}:
                 return rpc_error(ident, -32602, "there is no tool of that name; see tools/list")
-            self._count("call", name)
+            self._count("call", name, agent)
             try:
                 if type(given) is not dict:
                     raise ToolError("INPUT", "arguments are an object")
@@ -689,7 +699,7 @@ def make_handler(app, trust_proxy, limiter):
             starting = type(message) is dict and message.get("method") == "initialize"
             if version is not None and version.strip() not in VERSIONS and not starting:
                 return self.reply(400, rpc_error(None, -32600, "MCP-Protocol-Version %s is not one of %s" % (version.strip()[:40], ", ".join(VERSIONS))))
-            answer = app.answer(message, self.where())
+            answer = app.answer(message, self.where(), client_label(self.headers.get("User-Agent") or ""))
             if answer is None:
                 return self.reply(202)
             # what is no JSON-RPC message at all is refused with an HTTP status too (review 12, I1)

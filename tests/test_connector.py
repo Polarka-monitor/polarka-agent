@@ -148,6 +148,16 @@ class Protocol(unittest.TestCase):
             calls = json.load(f)["days"]["2026-11-23"]["calls"]
         self.assertEqual(calls, {"north_guide": 2})          # the name of a tool that does not exist is not written down
 
+    def test_tool_calls_are_counted_by_the_client_on_the_list(self):
+        guide = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "north_guide"}}
+        for agent in ("claude", "claude", "other", None):
+            self.assertFalse(self.app.answer(guide, "x", agent)["result"]["isError"])
+        self.app.save()
+        with open(os.path.join(self.folder, "usage.json")) as f:
+            day = json.load(f)["days"]["2026-11-23"]
+        self.assertEqual(day["calls"], {"north_guide": 4})
+        self.assertEqual(day["calls_by_client"], {"claude": {"north_guide": 2}, "other": {"north_guide": 1}})
+
     def test_the_guide(self):
         shown, failed, result = call(self.app, "north_guide")
         self.assertFalse(failed)
@@ -355,6 +365,20 @@ class Endpoint(unittest.TestCase):
         status, _, got = self.ask("POST", body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                   headers={"MCP-Protocol-Version": "2025-06-18", "Origin": "https://claude.ai"})
         self.assertEqual((status, len(got["result"]["tools"])), (200, 4))
+
+    def test_a_tool_call_is_counted_by_its_user_agent_and_the_header_is_kept_nowhere(self):
+        guide = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "north_guide"}}
+        for agent in ("Claude-User/1.0 (+https://www.anthropic.com)", "python-httpx/0.28.1", None):
+            status, _, got = self.ask("POST", body=guide, headers={"User-Agent": agent})
+            self.assertEqual((status, got["result"]["isError"]), (200, False))
+        self.app.save()
+        with open(os.path.join(self.folder, "usage.json")) as f:
+            raw = f.read()
+        day = json.loads(raw)["days"][next(iter(json.loads(raw)["days"]))]
+        self.assertEqual(day["calls_by_client"], {"claude": {"north_guide": 1}, "other": {"north_guide": 1},
+                                                "unnamed": {"north_guide": 1}})
+        for text in ("Claude-User", "anthropic", "httpx", "0.28.1"):
+            self.assertNotIn(text, raw)
 
     def test_no_stream_no_session(self):
         status, headers, got = self.ask("GET", headers={"Accept": "text/event-stream"})

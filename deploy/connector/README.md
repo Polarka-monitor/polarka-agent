@@ -13,8 +13,10 @@ the batch of the paying users clear.
 
 What it keeps, in `--dir`: `state.json` (the free stamps used today and the SHA-256s taken in the last seven days, so
 that asking again costs nothing) and `usage.json` (per day: how many sessions began and with which client program,
-calls per tool, new stamps, checks). No caller's address is written anywhere; places are counted in memory under a
-salted hash that dies with the process. Caddy must not write the callers' addresses for this path either (below).
+calls per tool and per client program, new stamps, checks). A client program is written only as a name from a short
+list (or "other"); for a tool call it is taken from the User-Agent, which itself is kept nowhere. No caller's address is
+written anywhere; places are counted in memory under a salted hash that dies with the process. Caddy must not write
+the callers' addresses for this path either (below).
 
 ## Set up
 
