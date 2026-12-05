@@ -274,7 +274,7 @@ these with a second look):
 
 Review 9 read the fixes of review 8 and found them sound; review 10 found most of the fixes of the human review
 correct, and its reviewer read the fixes of its own findings again; review 11c and review 12 read the fixes of the
-looks before them. Nobody but their author has read the fixes of review 12, of the human review of 23 November, the waits of 0.2.7, the fixes of the third reading of the review of 0.2.8 and the fix of the fifth reading of the review of the USDC (0.2.9). The facilitator for sellers from outside (item 2 above) opened with 0.2.3.
+looks before them. Nobody but their author has read the fixes of review 12, of the human review of 23 November, the waits of 0.2.7, the fixes of the third reading of the review of 0.2.8, the fix of the fifth reading of the review of the USDC (0.2.9) and the two changes of 0.2.10 (the pool takes the owner's own shares as worth nothing to it; the connector counts its tool calls also by client). The facilitator for sellers from outside (item 2 above) opened with 0.2.3.
 
 Their reports can be had on request. Low findings that are still open are listed in them. Earlier parts of the
 project (wallet, pool) went through four further AI reviews. No person outside has read the code since the
@@ -284,13 +284,15 @@ package that the first review by a person read.
 
     git clone https://github.com/Polarka-monitor/polarka-agent && cd polarka-agent   # or the copy you were given
     # a TrueNorth Core build (truenorthd, truenorth-cli) in a folder; tests start their own regtest node
-    TN_BIN=/path/to/bin python3 -m unittest discover -s tests -t .      # about 8 minutes, 508 tests
+    TN_BIN=/path/to/bin python3 -m unittest discover -s tests -t .      # about 8 minutes, 513 tests
     # the facilitator for USDC, with x402[evm]==2.29.0; on a copy of Base: deploy/usdc/run_fork_tests.sh
     (cd deploy/usdc && python3 -m unittest test_offline)                 # 33 tests, no chain
     # as root on Linux, the signing service with real users of the system (it makes and removes three):
     sudo POLARKA_TEST_USERS=1 python3 -m unittest tests.test_signer.ApartOnLinux
 
-Without `TN_BIN` the tests that need a node are skipped. To check a stamp from the main chain:
+Without `TN_BIN` the tests that need a node are skipped. One test fails since 0.2.9: `tests.test_http_guard` finds
+that the facilitator for USDC in `deploy/usdc` answers without `OneRequestWithBody` (it listens on loopback only,
+behind the gate); so it stays until that facilitator is changed and read again. To check a stamp from the main chain:
 
     polarka-agent stamp-verify proof.json --rpc-url http://127.0.0.1:9554 --rpc-cookie ~/.truenorth/.cookie
 
