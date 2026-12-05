@@ -84,7 +84,7 @@ dependencies. The service and these files are MIT, like the rest.
 
 ## Tests
 
-- `test_offline.py`: 33 tests without a chain, in this folder with the SDK installed:
+- `test_offline.py`: 44 tests without a chain, in this folder with the SDK installed:
   `python -m unittest test_offline`.
 - On a copy of Base: `run_fork_tests.sh` starts anvil (Foundry 1.10.0) as a fork of Base, mints USDC to a test payer
   through USDC's `masterMinter` on the fork, and runs the self-test (29 checks: settlement, the attacks of the review,

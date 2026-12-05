@@ -271,6 +271,14 @@ these with a second look):
   (`deploy/usdc/README.md`). Accepted rather than mended: when a transfer still waits after the gate's wait the call
   passes, so a payer who then cancels the authorization gets one call for the gas of the cancellation; and the RPC
   provider sees which payments the facilitator asks about.
+- After 0.2.10, the facilitator for USDC ends a connection after a request with a body (`deploy/usdc`, the rule of
+  review 8 that `tests.test_http_guard` checks and that it had missed since 0.2.9). It answers in HTTP/1.0, so it
+  had always ended every connection after one answer and nothing that followed a body was ever read as a request.
+  An independent AI reviewer that had not seen the change written read it on 5 December 2026: deploy as it is. Of
+  its low points, an HTTP/0.9 request line stops the mixin with an exception on Python 3.13.10 and later and 3.14.1
+  and later (mended in the facilitator; the package's own two copies wait for the next version), and the tests
+  missed a second length after a first of 0 and HTTP/1.1 (added); still open, the check of deploy/ cannot tell a
+  stale copy of the mixin from a right one.
 
 Review 9 read the fixes of review 8 and found them sound; review 10 found most of the fixes of the human review
 correct, and its reviewer read the fixes of its own findings again; review 11c and review 12 read the fixes of the
@@ -286,13 +294,11 @@ package that the first review by a person read.
     # a TrueNorth Core build (truenorthd, truenorth-cli) in a folder; tests start their own regtest node
     TN_BIN=/path/to/bin python3 -m unittest discover -s tests -t .      # about 8 minutes, 513 tests
     # the facilitator for USDC, with x402[evm]==2.29.0; on a copy of Base: deploy/usdc/run_fork_tests.sh
-    (cd deploy/usdc && python3 -m unittest test_offline)                 # 33 tests, no chain
+    (cd deploy/usdc && python3 -m unittest test_offline)                 # 44 tests, no chain
     # as root on Linux, the signing service with real users of the system (it makes and removes three):
     sudo POLARKA_TEST_USERS=1 python3 -m unittest tests.test_signer.ApartOnLinux
 
-Without `TN_BIN` the tests that need a node are skipped. One test fails since 0.2.9: `tests.test_http_guard` finds
-that the facilitator for USDC in `deploy/usdc` answers without `OneRequestWithBody` (it listens on loopback only,
-behind the gate); so it stays until that facilitator is changed and read again. To check a stamp from the main chain:
+Without `TN_BIN` the tests that need a node are skipped. To check a stamp from the main chain:
 
     polarka-agent stamp-verify proof.json --rpc-url http://127.0.0.1:9554 --rpc-cookie ~/.truenorth/.cookie
 

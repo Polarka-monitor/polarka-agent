@@ -1032,6 +1032,8 @@ class OneRequestWithBody:
         self._connection_said = False
         if not super().parse_request():
             return False
+        if self.request_version == "HTTP/0.9":     # no headers, no body; Python 3.13.10+ and 3.14.1+ give a plain dict
+            return True
         lengths = [v.strip() for v in (self.headers.get_all("Content-Length") or [])]
         if self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1 or (lengths and lengths[0] not in ("", "0")):
             self.close_connection = True

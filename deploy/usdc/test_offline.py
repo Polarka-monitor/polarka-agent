@@ -519,6 +519,43 @@ class Http(unittest.TestCase):
         self.assertNotIn(b"Python/", got)
         self.assertEqual(self.fac.seen, ["health"])
 
+    def eleven(self):
+        """The same handler answering in HTTP/1.1, where keeping a connection is the default: only the mixin ends it."""
+        self.srv.RequestHandlerClass = type("H11", (self.srv.RequestHandlerClass,), {"protocol_version": "HTTP/1.1"})
+
+    def test_in_http11_what_follows_a_body_is_never_read(self):
+        self.eleven()
+        inner = ("POST /settle HTTP/1.1\r\n" + self.host + "Content-Length: 8\r\n\r\n").encode() + b'{"x": 1}'
+        first = ("GET /health HTTP/1.1\r\n" + self.host + "Content-Length: %d\r\n\r\n" % len(inner)).encode() + inner
+        got = self.exchange(first)
+        self.assertEqual(got.count(b"HTTP/1.1 "), 1)
+        self.assertEqual(got.count(b"Connection: close"), 1)
+        self.assertEqual(self.fac.seen, ["health"])
+
+    def test_in_http11_requests_without_a_body_keep_their_connection(self):
+        self.eleven()
+        two = ("GET /health HTTP/1.1\r\n" + self.host + "\r\n" + "GET /supported HTTP/1.1\r\n" + self.host + "Connection: close\r\n\r\n").encode()
+        got = self.exchange(two)
+        self.assertEqual(got.count(b"HTTP/1.1 200 "), 2)
+        self.assertEqual(self.fac.seen, ["health", "supported"])
+
+    def test_a_second_length_alone_ends_the_connection(self):
+        body = b'{"x": 1}'
+        req = ("POST /verify HTTP/1.1\r\n" + self.host + "Content-Length: 0\r\nContent-Length: %d\r\n\r\n" % len(body)).encode() + body
+        got = self.exchange(req)
+        self.assertEqual(got.count(b"Connection: close"), 1)
+
+    def test_an_error_of_the_library_after_a_body_says_connection_once(self):
+        got = self.exchange(("PUT /verify HTTP/1.1\r\n" + self.host + "Content-Length: 8\r\n\r\n").encode() + b'{"x": 1}')
+        self.assertTrue(got.startswith(b"HTTP/1.0 501 "))
+        self.assertEqual(got.lower().count(b"\r\nconnection:"), 1)
+
+    def test_an_http09_request_is_answered_without_an_exception(self):
+        errors = []
+        self.srv.handle_error = lambda *a: errors.append(a)
+        self.exchange(b"GET /health\r\n\r\n")
+        self.assertEqual(errors, [])
+
     def test_another_host_is_still_refused(self):
         got = self.exchange(b"GET /health HTTP/1.1\r\nHost: example.com\r\n\r\n")
         self.assertTrue(got.startswith(b"HTTP/1.0 421 "))
